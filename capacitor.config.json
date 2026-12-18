@@ -1,6 +1,6 @@
 {
   "appId": "com.marco.gtavinavi",
-  "appName": "GTA VI Navi",
+  "appName": "ViceNav",
   "webDir": "www",
   "ios": {
     "contentInset": "always"
