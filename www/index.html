@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <title>GTA VI Navi</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GTA Navi" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
+  <style>
+    :root {
+      --bg-glass: rgba(14, 11, 24, 0.84);
+      --border: rgba(241, 67, 162, 0.28);
+      --border-strong: rgba(255, 147, 71, 0.58);
+      --text: #f8f6fc;
+      --muted: #a69ec0;
+      --sunset: #ff9347;
+      --coral: #f143a2;
+      --violet: #6c43c2;
+      --teal: #00d7c9;
+      --money: #34d399;
+      --danger: #ff2d55;
+      --cop-blue: #335dce;
+      --radius: 2px;
+      --grad-gta: linear-gradient(90deg, #ff9347 0%, #f143a2 52%, #6c43c2 100%);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0e0b18;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #map { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+    /* Oben links: Status-Leiste mit Sunset-Kante */
+    #status-badge {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      left: 14px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--teal);
+      border-radius: var(--radius);
+      padding: 8px 12px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      max-width: 54vw;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    #status-badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      background: var(--teal);
+      box-shadow: 0 0 8px var(--teal);
+      flex-shrink: 0;
+    }
+
+    #status-badge.toast {
+      border-left-color: var(--sunset);
+      border-color: var(--border-strong);
+    }
+
+    #status-badge.toast::before {
+      background: var(--sunset);
+      box-shadow: 0 0 8px var(--sunset);
+    }
+
+    #status-badge.alert {
+      background: rgba(26, 8, 22, 0.94);
+      border-color: rgba(255, 45, 85, 0.75);
+      border-left-color: var(--danger);
+      color: #fff;
+      box-shadow: 0 0 24px rgba(255, 45, 85, 0.45);
+    }
+
+    #status-badge.alert::before {
+      background: var(--danger);
+      box-shadow: 0 0 10px var(--danger);
+    }
+
+    /* Oben rechts: Sterne + Money */
+    .gta-hud-top {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      right: 14px;
+      z-index: 20;
+      text-align: right;
+      pointer-events: none;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-top: 2px solid transparent;
+      border-image: var(--grad-gta) 1;
+      border-radius: var(--radius);
+      padding: 8px 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .stars {
+      display: flex;
+      justify-content: flex-end;
+      gap: 3px;
+      font-size: 17px;
+      line-height: 1;
+      margin-bottom: 6px;
+    }
+
+    .star {
+      color: rgba(255, 255, 255, 0.16);
+      transition: transform 0.15s ease, color 0.15s ease;
+    }
+
+    /* GTA VI Lauflicht: Sunset-Gold <-> Coral-Violett (DAUERHAFT AN) */
+    @keyframes wantedVice {
+      0%, 100% { color: var(--sunset); text-shadow: 0 0 12px rgba(255, 147, 71, 0.8); transform: scale(1.14); }
+      40% { color: var(--coral); text-shadow: 0 0 10px rgba(241, 67, 162, 0.65); transform: scale(1.02); }
+      75% { color: var(--violet); text-shadow: none; transform: scale(0.95); }
+    }
+
+    /* Blitzer-Alarm: Rot / Blau Strobe */
+    @keyframes wantedCopStrobe {
+      0%, 22% { color: var(--cop-blue); text-shadow: 0 0 14px rgba(51, 93, 206, 0.95); transform: scale(1.18); }
+      26%, 48% { color: var(--danger); text-shadow: 0 0 14px rgba(255, 45, 85, 0.95); transform: scale(1.2); }
+      52%, 74% { color: #93c5fd; text-shadow: 0 0 10px rgba(51, 93, 206, 0.65); transform: scale(1.05); }
+      78%, 100% { color: #fda4af; text-shadow: 0 0 10px rgba(255, 45, 85, 0.65); transform: scale(0.98); }
+    }
+
+    .star { animation: wantedVice 1.0s infinite ease-in-out; }
+    .stars.cop-alert .star { animation: wantedCopStrobe 0.34s infinite steps(1, end); }
+
+    .star:nth-child(1) { animation-delay: 0s; }
+    .star:nth-child(2) { animation-delay: 0.14s; }
+    .star:nth-child(3) { animation-delay: 0.28s; }
+    .star:nth-child(4) { animation-delay: 0.42s; }
+    .star:nth-child(5) { animation-delay: 0.56s; }
+
+    .money {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: var(--money);
+      line-height: 1.15;
+    }
+
+    .bank {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Unten links: Tacho + Limit sauber entzerrt */
+    .hud-bottom-left {
+      position: fixed;
+      bottom: max(22px, env(safe-area-inset-bottom));
+      left: 14px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .speed-box {
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-bottom: 3px solid var(--teal);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      min-width: 74px;
+      height: 62px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .speed-val {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 0.95;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+    }
+
+    .speed-unit {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: var(--teal);
+      margin-top: 4px;
+    }
+
+    #limit-btn {
+      position: relative;
+      width: 56px;
+      height: 62px;
+      border-radius: var(--radius);
+      background: #f8f6fc;
+      border: 3px solid var(--danger);
+      color: #0e0b18;
+      font-family: inherit;
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding-bottom: 10px;
+    }
+
+    #limit-mode {
+      position: absolute;
+      bottom: 3px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0e0b18;
+      color: var(--sunset);
+      border-radius: 1px;
+      padding: 1px 5px;
+      font-size: 8px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+    }
+
+    /* Unten rechts: Saubere Button-Gruppe ohne Stapeln */
+    .controls {
+      position: fixed;
+      bottom: max(22px, env(safe-area-inset-bottom));
+      right: 14px;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .controls-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .gta-btn {
+      background: var(--grad-gta);
+      color: #0e0b18;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: var(--radius);
+      height: 40px;
+      padding: 0 15px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      white-space: nowrap;
+      transition: transform 0.1s ease;
+    }
+
+    .gta-btn:active { transform: translateY(1px); }
+
+    .gta-btn.secondary {
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .gta-btn.mobile {
+      background: rgba(24, 14, 42, 0.92);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: var(--sunset);
+      border: 1px solid var(--border-strong);
+    }
+
+    /* Blitzer-Pins: Scharfe Rauten */
+    .cam-pin {
+      width: 14px;
+      height: 14px;
+      transform: rotate(45deg);
+      border: 2px solid #0e0b18;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+    }
+    .cam-fixed { background: var(--danger); }
+    .cam-redlight { background: var(--sunset); }
+    .cam-mobile { background: var(--coral); }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="status-badge">HUD OK - LADE MAP...</div>
+  <div class="gta-hud-top">
+    <div class="stars" id="stars"><span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span></div>
+    <div class="money">$33,118</div>
+    <div class="bank">$272</div>
+  </div>
+  <div class="hud-bottom-left">
+    <div class="speed-box"><div class="speed-val" id="speed">0</div><div class="speed-unit">KM/H</div></div>
+    <button id="limit-btn" title="Klicken = manueller Override">50<span id="limit-mode">MAN</span></button>
+  </div>
+  <div class="controls">
+    <div class="controls-row">
+      <button class="gta-btn mobile" id="report-btn" title="Mobilen Blitzer hier melden">+ MOBIL</button>
+      <button class="gta-btn secondary" id="theme-btn">LIGHT</button>
+    </div>
+    <button class="gta-btn" id="gps-btn">GPS START</button>
+  </div>
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+  <script>
+    const statusEl = document.getElementById("status-badge");
+    const starsWrap = document.getElementById("stars");
+    const starEls = document.querySelectorAll("#stars .star");
+    const speedEl = document.getElementById("speed");
+    const limitBtn = document.getElementById("limit-btn");
+    const limits = [30, 50, 70, 80, 100, 120, 130];
+    let limitIndex = 1, currentLimit = 50, currentSpeed = 0, nightMode = true, copAlertActive = false;
+    let marker = null, watchId = null, lastQueryPos = null, lastQueryTime = 0, toastTimer = null;
+    let cameraMarkers = [], osmCameras = [], osmRoads = [], audioCtx = null, audioUnlocked = false;
+    let lastPos = { lat: 48.20, lon: 11.33 };
+    const alertedCams = new Map();
+
+    const customVoiceFiles = {
+      fixed: "./audio/jason_fixed.mp3",
+      redlight: "./audio/jason_redlight.mp3",
+      mobile: "./audio/jason_mobile.mp3"
+    };
+
+    const fallbackCameras = [
+      { id: "fb_1", type: "fixed", lat: 48.2085, lon: 11.3335, street: "Münchner Straße", maxspeed: "50" },
+      { id: "fb_2", type: "redlight", lat: 48.2042, lon: 11.3268, street: "Feursstraße", maxspeed: "50" }
+    ];
+
+    let mobileCameras = [];
+    try { mobileCameras = JSON.parse(localStorage.getItem("gta_mobile_cams") || "[]"); } catch (_) { mobileCameras = []; }
+    function saveMobileCameras() { try { localStorage.setItem("gta_mobile_cams", JSON.stringify(mobileCameras)); } catch (_) {} }
+
+    function setStatusToast(text, durationMs = 3500) {
+      if (toastTimer) clearTimeout(toastTimer);
+      statusEl.classList.remove("alert");
+      statusEl.classList.add("toast");
+      statusEl.textContent = text;
+      toastTimer = setTimeout(() => {
+        toastTimer = null;
+        statusEl.classList.remove("toast");
+        const total = getAllCameras().length;
+        statusEl.textContent = osmCameras.length ? `ONLINE · ${total} CAM` : `CACHE · ${total} CAM`;
+      }, durationMs);
+    }
+
+    function loadOsmCache() {
+      try {
+        const raw = JSON.parse(localStorage.getItem("gta_osm_cache") || "null");
+        if (!raw) return;
+        osmCameras = Array.isArray(raw.cams) ? raw.cams : [];
+        osmRoads = Array.isArray(raw.roads) ? raw.roads : [];
+      } catch (_) {}
+    }
+
+    function saveOsmCache() {
+      try {
+        localStorage.setItem("gta_osm_cache", JSON.stringify({
+          ts: Date.now(),
+          cams: osmCameras.slice(0, 80),
+          roads: osmRoads.slice(0, 80)
+        }));
+      } catch (_) {}
+    }
+
+    loadOsmCache();
+
+    function unlockAudio() {
+      if (audioUnlocked) return;
+      audioUnlocked = true;
+      try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+      } catch (_) {}
+      if ("speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance("");
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      }
+    }
+
+    function playBeep(type) {
+      if (!audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type === "redlight" ? "square" : "sine";
+        osc.frequency.value = type === "mobile" ? 980 : (type === "redlight" ? 720 : 880);
+        gain.gain.value = 0.08;
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.16);
+      } catch (_) {}
+    }
+
+    function pickJasonVoice() {
+      if (!("speechSynthesis" in window)) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      return (
+        voices.find(v => /en-US/i.test(v.lang) && /guy|davis|brandon|matthew|alex|male/i.test(v.name)) ||
+        voices.find(v => /en-US/i.test(v.lang)) ||
+        voices.find(v => /de-DE/i.test(v.lang)) ||
+        null
+      );
+    }
+
+    function distMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000, toRad = d => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function findRoadContext(lat, lon) {
+      let best = null;
+      for (const r of osmRoads) {
+        const cLat = r.center ? r.center.lat : r.lat;
+        const cLon = r.center ? r.center.lon : r.lon;
+        if (cLat == null || cLon == null) continue;
+        const d = distMeters(lat, lon, cLat, cLon);
+        if (!best || d < best.d) best = { d, road: r };
+      }
+      if (!best || best.d > 140) return { street: "", isTunnel: false };
+      const tags = best.road.tags || {};
+      const street = tags.name || tags.ref || tags["addr:street"] || "";
+      const isTunnel = String(tags.tunnel || "").toLowerCase() === "yes" ||
+                       String(tags.location || "").toLowerCase() === "underground";
+      return { street, isTunnel };
+    }
+
+    async function enrichMobileStreet(cam) {
+      if (cam.street || cam.isTunnel) return;
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${cam.lat}&lon=${cam.lon}`;
+        const res = await fetch(url, { headers: { "Accept": "application/json" } });
+        if (!res.ok) return;
+        const data = await res.json();
+        const road = data.address?.road || data.address?.pedestrian || data.address?.cycleway || "";
+        if (road) {
+          cam.street = road;
+          saveMobileCameras();
+        }
+      } catch (_) {}
+    }
+
+    function playCustomClipIfExists(type) {
+      const src = customVoiceFiles[type];
+      if (!src) return Promise.resolve(false);
+      return new Promise((resolve) => {
+        const audio = new Audio(src);
+        audio.oncanplaythrough = () => { audio.play().then(() => resolve(true)).catch(() => resolve(false)); };
+        audio.onerror = () => resolve(false);
+      });
+    }
+
+    async function speakWarning(cam, dist) {
+      const id = cam.id || `${cam.type}_${cam.lat.toFixed(4)}_${cam.lon.toFixed(4)}`;
+      const now = Date.now();
+      if (alertedCams.has(id) && now - alertedCams.get(id) < 90000) return;
+      alertedCams.set(id, now);
+
+      const ctx = findRoadContext(cam.lat, cam.lon);
+      const street = cam.street || ctx.street;
+      const isTunnel = cam.isTunnel || ctx.isTunnel;
+      const rounded = Math.max(50, Math.round(dist / 50) * 50);
+
+      playBeep(cam.type);
+      const playedCustom = await playCustomClipIfExists(cam.type);
+      if (playedCustom) return;
+
+      const voice = pickJasonVoice();
+      const useEn = voice && /^en/i.test(voice.lang);
+
+      let text = useEn
+        ? `Yo, speed cam ${rounded} meters ahead`
+        : `Yo, Blitzer in ${rounded} Metern`;
+      if (cam.type === "redlight") {
+        text = useEn ? `Watch the light, red-light cam in ${rounded} meters` : `Achtung, Rotlichtblitzer in ${rounded} Metern`;
+      } else if (cam.type === "mobile") {
+        text = useEn ? `Heads up, mobile unit ${rounded} meters out` : `Gemeldete Kontrolle in ${rounded} Metern`;
+      }
+
+      if (isTunnel) text += street ? (useEn ? `, inside ${street} tunnel` : `, im Tunnel ${street}`) : (useEn ? ", inside the tunnel" : ", im Tunnel");
+      else if (street) text += `, ${street}`;
+      if (cam.maxspeed) text += useEn ? `, limit ${cam.maxspeed}` : `, Limit ${cam.maxspeed}`;
+
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const msg = new SpeechSynthesisUtterance(text);
+          if (voice) msg.voice = voice;
+          msg.lang = voice ? voice.lang : "de-DE";
+          msg.pitch = 0.72;
+          msg.rate = 0.96;
+          window.speechSynthesis.speak(msg);
+        } catch (_) {}
+      }
+    }
+
+    function setLimitDisplay(val, mode) {
+      currentLimit = val;
+      limitBtn.innerHTML = `${val ?? "∞"}<span id="limit-mode">${mode}</span>`;
+      updateWantedStars(currentSpeed, currentLimit);
+    }
+
+    function updateWantedStars(speed, limit) {
+      const over = limit == null ? 0 : speed - limit;
+      const count = limit == null ? 0 : (over >= 30 ? 5 : over >= 20 ? 4 : over >= 10 ? 2 : over >= 5 ? 1 : 0);
+      starEls.forEach((s, i) => s.classList.toggle("active", i < count));
+      starsWrap.classList.toggle("cop-alert", copAlertActive);
+    }
+
+    limitBtn.addEventListener("click", () => {
+      limitIndex = (limitIndex + 1) % limits.length;
+      setLimitDisplay(limits[limitIndex], "MAN");
+    });
+
+    function parseMaxspeed(raw) {
+      if (!raw) return null;
+      const v = String(raw).trim().toLowerCase();
+      if (v === "none" || v === "signals") return null;
+      if (v === "de:urban") return 50;
+      if (v === "de:rural") return 100;
+      if (v === "de:motorway") return 130;
+      const num = parseInt(v.replace(/[^\d]/g, ""), 10);
+      return Number.isFinite(num) && num > 0 ? num : null;
+    }
+
+    function getAllCameras() {
+      const base = osmCameras.length ? osmCameras : fallbackCameras;
+      return [...base, ...mobileCameras];
+    }
+
+    function renderCameras() {
+      cameraMarkers.forEach(m => m.remove());
+      cameraMarkers = [];
+      getAllCameras().slice(0, 50).forEach(c => {
+        const el = document.createElement("div");
+        el.className = "cam-pin " + (c.type === "redlight" ? "cam-redlight" : c.type === "mobile" ? "cam-mobile" : "cam-fixed");
+        const label = c.type === "redlight" ? "Ampelblitzer" : c.type === "mobile" ? "Mobiler Blitzer" : "Fester Blitzer";
+        el.title = `${label}${c.street ? " · " + c.street : ""}${c.maxspeed ? " (" + c.maxspeed + ")" : ""}`;
+        cameraMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([c.lon, c.lat]).addTo(map));
+      });
+    }
+
+    function checkNearbyCamera(lat, lon) {
+      const all = getAllCameras();
+      const nearest = all.reduce((best, c) => {
+        const d = distMeters(lat, lon, c.lat, c.lon);
+        return d < best.d ? { d, c } : best;
+      }, { d: Infinity, c: null });
+
+      if (nearest.c && nearest.d < 350) {
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+        copAlertActive = true;
+        statusEl.classList.remove("toast");
+        statusEl.classList.add("alert");
+        const ctx = findRoadContext(nearest.c.lat, nearest.c.lon);
+        const street = nearest.c.street || ctx.street;
+        const place = (nearest.c.isTunnel || ctx.isTunnel) ? (street ? `TUNNEL ${street}` : "TUNNEL") : (street || "BLITZER");
+        statusEl.textContent = `${place} ${Math.round(nearest.d)}M`;
+        updateWantedStars(currentSpeed, currentLimit);
+        speakWarning(nearest.c, nearest.d);
+      } else {
+        copAlertActive = false;
+        statusEl.classList.remove("alert");
+        if (!toastTimer) {
+          statusEl.textContent = osmCameras.length ? `ONLINE · ${all.length} CAM` : `CACHE · ${all.length} CAM`;
+        }
+        updateWantedStars(currentSpeed, currentLimit);
+      }
+    }
+
+    document.getElementById("report-btn").addEventListener("click", () => {
+      unlockAudio();
+      const ctx = findRoadContext(lastPos.lat, lastPos.lon);
+      const cam = {
+        id: "mob_" + Date.now(),
+        type: "mobile",
+        lat: lastPos.lat,
+        lon: lastPos.lon,
+        street: ctx.street,
+        isTunnel: ctx.isTunnel,
+        maxspeed: currentLimit ? String(currentLimit) : ""
+      };
+      mobileCameras.push(cam);
+      if (mobileCameras.length > 30) mobileCameras.shift();
+      saveMobileCameras();
+      enrichMobileStreet(cam);
+      renderCameras();
+      playBeep("mobile");
+      setStatusToast(cam.isTunnel ? "MOBIL IM TUNNEL" : (cam.street ? `MOBIL · ${cam.street}` : "MOBIL GEMELDET"), 3500);
+    });
+
+    async function fetchOsmRoadAndCameras(lat, lon) {
+      const now = Date.now();
+      if (now - lastQueryTime < 15000) return;
+      if (lastQueryPos && distMeters(lastQueryPos.lat, lastQueryPos.lon, lat, lon) < 120) return;
+      lastQueryTime = now;
+      lastQueryPos = { lat, lon };
+
+      const q = `[out:json][timeout:10];(way(around:80,${lat},${lon})["highway"];node(around:1800,${lat},${lon})["highway"="speed_camera"];);out center tags;`;
+      const endpoints = [
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter"
+      ];
+
+      for (const url of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 8000);
+          const res = await fetch(`${url}?data=${encodeURIComponent(q)}`, { signal: controller.signal });
+          clearTimeout(timer);
+          if (!res.ok) continue;
+
+          const text = await res.text();
+          if (!text.trim().startsWith("{")) continue;
+          const data = JSON.parse(text);
+          const els = data.elements || [];
+
+          osmRoads = els.filter(e => e.type === "way" && e.tags && e.tags.highway);
+          const roadWithSpeed = osmRoads.find(e => e.tags && e.tags.maxspeed);
+          if (roadWithSpeed) {
+            const parsed = parseMaxspeed(roadWithSpeed.tags.maxspeed);
+            if (parsed !== undefined) setLimitDisplay(parsed, "OSM");
+          }
+
+          osmCameras = els
+            .filter(e => e.type === "node" && e.tags && e.tags.highway === "speed_camera")
+            .map(e => {
+              const enf = (e.tags.enforcement || "").toLowerCase();
+              const type = enf.includes("traffic_signals") || enf.includes("red_light") ? "redlight" : "fixed";
+              const street = e.tags.name || e.tags["addr:street"] || "";
+              const isTunnel = String(e.tags.tunnel || "").toLowerCase() === "yes" ||
+                               String(e.tags.location || "").toLowerCase() === "underground";
+              return { id: "osm_" + e.id, type, lat: e.lat, lon: e.lon, street, isTunnel, maxspeed: e.tags.maxspeed || "" };
+            });
+
+          saveOsmCache();
+          renderCameras();
+          checkNearbyCamera(lat, lon);
+          return;
+        } catch (_) {}
+      }
+
+      renderCameras();
+      checkNearbyCamera(lat, lon);
+    }
+
+    const palettes = {
+      viceNight: {
+        bg: "#0e0b18",
+        water: "#0d2b45",
+        park: "#18142e",
+        building: "#1c1530",
+        minorRoad: "#2c2246",
+        roadOutline: "#080510",
+        majorRoad: "#6c43c2",
+        highway: "#ff9347",
+        text: "#f1e8ff",
+        halo: "#0e0b18"
+      },
+      viceDay: {
+        bg: "#f5eff7",
+        water: "#16c8d9",
+        park: "#b8ead8",
+        building: "#dfd3eb",
+        minorRoad: "#ffffff",
+        roadOutline: "#cfc0df",
+        majorRoad: "#f143a2",
+        highway: "#ff9347",
+        text: "#1a0f2e",
+        halo: "#ffffff"
+      }
+    };
+
+    const map = new maplibregl.Map({
+      container: "map",
+      style: "https://tiles.openfreemap.org/styles/liberty",
+      center: [11.33, 48.20],
+      zoom: 14.5,
+      pitch: 58,
+      bearing: -20
+    });
+
+    function applyGtaPalette() {
+      if (!map.getStyle()) return;
+      const p = nightMode ? palettes.viceNight : palettes.viceDay;
+      for (const layer of map.getStyle().layers || []) {
+        const id = layer.id.toLowerCase();
+        try {
+          if (layer.type === "background") map.setPaintProperty(layer.id, "background-color", p.bg);
+          if (layer.type === "fill") {
+            if (id.includes("water") || id.includes("ocean") || id.includes("river")) map.setPaintProperty(layer.id, "fill-color", p.water);
+            else if (id.includes("park") || id.includes("grass") || id.includes("wood") || id.includes("forest")) map.setPaintProperty(layer.id, "fill-color", p.park);
+            else if (id.includes("building")) { map.setPaintProperty(layer.id, "fill-color", p.building); map.setPaintProperty(layer.id, "fill-opacity", 0.92); }
+          }
+          if (layer.type === "fill-extrusion" && id.includes("building")) {
+            map.setPaintProperty(layer.id, "fill-extrusion-color", p.building);
+            map.setPaintProperty(layer.id, "fill-extrusion-opacity", 0.92);
+          }
+          if (layer.type === "line") {
+            if (id.includes("motorway") || id.includes("trunk")) map.setPaintProperty(layer.id, "line-color", p.highway);
+            else if (id.includes("primary") || id.includes("secondary")) map.setPaintProperty(layer.id, "line-color", p.majorRoad);
+            else if (id.includes("casing")) map.setPaintProperty(layer.id, "line-color", p.roadOutline);
+            else if (id.includes("road") || id.includes("street")) map.setPaintProperty(layer.id, "line-color", p.minorRoad);
+          }
+          if (layer.type === "symbol") {
+            map.setPaintProperty(layer.id, "text-color", p.text);
+            map.setPaintProperty(layer.id, "text-halo-color", p.halo);
+            map.setPaintProperty(layer.id, "text-halo-width", 1.5);
+          }
+        } catch (_) {}
+      }
+    }
+
+    map.on("load", () => {
+      applyGtaPalette();
+      renderCameras();
+      updateWantedStars(currentSpeed, currentLimit);
+      statusEl.textContent = "ONLINE";
+      fetchOsmRoadAndCameras(48.20, 11.33);
+    });
+    map.on("error", () => { statusEl.textContent = "MAP ERROR"; });
+
+    document.getElementById("theme-btn").addEventListener("click", (e) => {
+      nightMode = !nightMode;
+      e.target.textContent = nightMode ? "LIGHT" : "DARK";
+      applyGtaPalette();
+    });
+
+    document.getElementById("gps-btn").addEventListener("click", () => {
+      unlockAudio();
+      if (!navigator.geolocation || watchId !== null) return;
+      statusEl.textContent = "GPS AKTIV";
+      watchId = navigator.geolocation.watchPosition((pos) => {
+        const { latitude, longitude, speed, heading } = pos.coords;
+        lastPos = { lat: latitude, lon: longitude };
+        currentSpeed = speed ? Math.round(speed * 3.6) : 0;
+        speedEl.textContent = currentSpeed;
+        updateWantedStars(currentSpeed, currentLimit);
+        checkNearbyCamera(latitude, longitude);
+        fetchOsmRoadAndCameras(latitude, longitude);
+        if (!marker) marker = new maplibregl.Marker({ color: "#f143a2" }).setLngLat([longitude, latitude]).addTo(map);
+        else marker.setLngLat([longitude, latitude]);
+        map.easeTo({ center: [longitude, latitude], bearing: heading || map.getBearing(), pitch: 58, zoom: 16.5, duration: 800 });
+      }, () => { statusEl.textContent = "GPS ERR"; }, { enableHighAccuracy: true });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "appId": "com.marco.gtavinavi",
+  "appName": "GTA VI Navi",
+  "webDir": "www",
+  "server": {
+    "url": "https://verdant-alfajores-6c011e.netlify.app",
+    "cleartext": false
+  },
+  "ios": {
+    "contentInset": "always"
+  }
+}
