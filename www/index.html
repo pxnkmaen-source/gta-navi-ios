@@ -183,6 +183,49 @@
       margin-top: 2px;
     }
 
+    /* Alternativrouten (kürzer / schneller / länger) */
+    .route-options {
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: calc(env(safe-area-inset-bottom) + 92px);
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+    }
+
+    .route-pill {
+      flex: 1;
+      min-width: 110px;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: var(--muted);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .route-pill strong {
+      display: block;
+      font-size: 14px;
+      color: var(--text);
+    }
+
+    .route-pill span {
+      font-size: 11px;
+    }
+
+    .route-pill.active {
+      border-color: var(--neon-cyan);
+      background: rgba(0, 240, 255, 0.16);
+      box-shadow: 0 0 16px rgba(0, 240, 255, 0.28);
+      color: var(--text);
+    }
+
     /* Bottom HUD: Tacho + Route-Info */
     .bottom-hud {
       position: fixed;
@@ -312,6 +355,9 @@
     <ul id="results" class="results" hidden></ul>
   </div>
 
+  <!-- Routen-Alternativen -->
+  <div id="route-options" class="route-options" hidden></div>
+
   <!-- Bottom HUD -->
   <div class="bottom-hud">
     <div class="speed-card">
@@ -329,12 +375,14 @@
   </div>
 
   <script>
-    // Startposition (Raum Olching / FFB bis GPS-Signal da ist)
     let userPos = [11.248, 48.180];
     let hasFirstFix = false;
     let routeActive = false;
     let userMarker = null;
     let destMarker = null;
+    let currentRoutes = [];
+    let activeRouteIndex = 0;
+    let currentLabel = '';
 
     const map = new maplibregl.Map({
       container: 'map',
@@ -391,75 +439,144 @@
       );
     }
 
+    function clearRouteLayers() {
+      for (let i = 0; i < 3; i++) {
+        if (map.getLayer(`route-alt-${i}`)) map.removeLayer(`route-alt-${i}`);
+        if (map.getSource(`route-alt-${i}`)) map.removeSource(`route-alt-${i}`);
+      }
+      if (map.getLayer('route-line')) map.removeLayer('route-line');
+      if (map.getLayer('route-glow')) map.removeLayer('route-glow');
+      if (map.getSource('route')) map.removeSource('route');
+    }
+
+    function drawRoutes() {
+      clearRouteLayers();
+
+      currentRoutes.forEach((r, idx) => {
+        if (idx === activeRouteIndex) return;
+        map.addSource(`route-alt-${idx}`, {
+          type: 'geojson',
+          data: { type: 'Feature', geometry: r.geometry }
+        });
+        map.addLayer({
+          id: `route-alt-${idx}`,
+          type: 'line',
+          source: `route-alt-${idx}`,
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#9b8bb8',
+            'line-width': 5,
+            'line-opacity': 0.45,
+            'line-dasharray': [2, 1.5]
+          }
+        });
+      });
+
+      const route = currentRoutes[activeRouteIndex];
+      map.addSource('route', {
+        type: 'geojson',
+        data: { type: 'Feature', geometry: route.geometry }
+      });
+      map.addLayer({
+        id: 'route-glow',
+        type: 'line',
+        source: 'route',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#ff2a85',
+          'line-width': 14,
+          'line-opacity': 0.38,
+          'line-blur': 6
+        }
+      });
+      map.addLayer({
+        id: 'route-line',
+        type: 'line',
+        source: 'route',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: {
+          'line-color': '#00f0ff',
+          'line-width': 5,
+          'line-opacity': 0.95
+        }
+      });
+
+      const mins = Math.max(1, Math.round(route.duration / 60));
+      const km = (route.distance / 1000).toFixed(1).replace('.', ',');
+      document.getElementById('eta-val').textContent = `${mins} Min.`;
+      document.getElementById('dist-val').textContent = `${km} km · ${currentLabel}`;
+
+      const optsEl = document.getElementById('route-options');
+      optsEl.innerHTML = '';
+      if (currentRoutes.length > 1) {
+        const shortestIdx = currentRoutes.reduce(
+          (best, r, idx) => (r.distance < currentRoutes[best].distance ? idx : best),
+          0
+        );
+        const longestIdx = currentRoutes.reduce(
+          (best, r, idx) => (r.distance > currentRoutes[best].distance ? idx : best),
+          0
+        );
+
+        currentRoutes.forEach((r, idx) => {
+          const m = Math.max(1, Math.round(r.duration / 60));
+          const d = (r.distance / 1000).toFixed(1).replace('.', ',');
+          let tag = `Option ${idx + 1}`;
+          if (idx === 0) tag = 'Schnellste';
+          else if (idx === shortestIdx) tag = 'Kürzeste';
+          else if (idx === longestIdx) tag = 'Längere';
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `route-pill ${idx === activeRouteIndex ? 'active' : ''}`;
+          btn.innerHTML = `<strong>${m} Min.</strong><span>${d} km · ${tag}</span>`;
+          btn.addEventListener('click', () => {
+            activeRouteIndex = idx;
+            drawRoutes();
+          });
+          optsEl.appendChild(btn);
+        });
+        optsEl.hidden = false;
+      } else {
+        optsEl.hidden = true;
+      }
+    }
+
     async function startRoute(destLng, destLat, label) {
-      const url = `https://router.project-osrm.org/route/v1/driving/${userPos[0]},${userPos[1]};${destLng},${destLat}?overview=full&geometries=geojson`;
+      const url = `https://router.project-osrm.org/route/v1/driving/${userPos[0]},${userPos[1]};${destLng},${destLat}?overview=full&geometries=geojson&alternatives=true`;
       const res = await fetch(url);
       const data = await res.json();
       if (!data.routes || !data.routes.length) return;
 
-      const route = data.routes[0];
-      const geojson = {
-        type: 'Feature',
-        geometry: route.geometry
-      };
-
-      if (map.getSource('route')) {
-        map.getSource('route').setData(geojson);
-      } else {
-        map.addSource('route', { type: 'geojson', data: geojson });
-        map.addLayer({
-          id: 'route-glow',
-          type: 'line',
-          source: 'route',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: {
-            'line-color': '#ff2a85',
-            'line-width': 14,
-            'line-opacity': 0.38,
-            'line-blur': 6
-          }
-        });
-        map.addLayer({
-          id: 'route-line',
-          type: 'line',
-          source: 'route',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: {
-            'line-color': '#00f0ff',
-            'line-width': 5,
-            'line-opacity': 0.95
-          }
-        });
-      }
+      currentRoutes = data.routes.slice(0, 3);
+      activeRouteIndex = 0;
+      currentLabel = label;
 
       if (destMarker) destMarker.remove();
       const destEl = document.createElement('div');
       destEl.className = 'dest-dot';
       destMarker = new maplibregl.Marker({ element: destEl }).setLngLat([destLng, destLat]).addTo(map);
 
-      const mins = Math.max(1, Math.round(route.duration / 60));
-      const km = (route.distance / 1000).toFixed(1).replace('.', ',');
-      document.getElementById('eta-val').textContent = `${mins} Min.`;
-      document.getElementById('dist-val').textContent = `${km} km · ${label}`;
+      drawRoutes();
       document.getElementById('route-card').hidden = false;
 
       routeActive = true;
       updateStars(Number(document.getElementById('speed-val').textContent) || 0);
 
-      const coords = route.geometry.coordinates;
+      const coords = currentRoutes[0].geometry.coordinates;
       const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
-      map.fitBounds(bounds, { padding: { top: 140, bottom: 140, left: 50, right: 50 }, duration: 900 });
+      map.fitBounds(bounds, { padding: { top: 140, bottom: 190, left: 50, right: 50 }, duration: 900 });
     }
 
     document.getElementById('stop-route').addEventListener('click', () => {
-      if (map.getLayer('route-line')) map.removeLayer('route-line');
-      if (map.getLayer('route-glow')) map.removeLayer('route-glow');
-      if (map.getSource('route')) map.removeSource('route');
+      clearRouteLayers();
       if (destMarker) {
         destMarker.remove();
         destMarker = null;
       }
+      currentRoutes = [];
       document.getElementById('route-card').hidden = true;
+      document.getElementById('route-options').hidden = true;
       routeActive = false;
       updateStars(Number(document.getElementById('speed-val').textContent) || 0);
       map.flyTo({ center: userPos, zoom: 16, pitch: 58, duration: 700 });
